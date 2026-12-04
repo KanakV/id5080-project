@@ -1,0 +1,695 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{tikz}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=*}
+\captionsetup{font=small,labelfont=bf,skip=3pt}
+\setlength{\textfloatsep}{6pt plus 2pt minus 2pt}
+\setlength{\floatsep}{5pt plus 2pt minus 2pt}
+\setlength{\intextsep}{5pt plus 2pt minus 2pt}
+\setlength{\parskip}{1pt}
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}{-1.6ex plus -.5ex minus -.2ex}{0.8ex}{\normalfont\large\bfseries}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}{-1.2ex plus -.4ex minus -.2ex}{0.4ex}{\normalfont\normalsize\bfseries}}
+\makeatother
+
+% All figures are in figures/ next to this file.
+\graphicspath{{figures/}}
+
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\newcommand{\fn}[1]{\texttt{\detokenize{#1}}}
+
+\begin{document}
+
+%================================================== TITLE BLOCK
+\begin{center}
+{\Large\bfseries Project \todo{no.}: Bengaluru vs Chennai --- Whose Road Network Is Better?}\\[3pt]
+Team: Namma Graph \quad ID5080 Complex Networks \quad 20 November 2026\\[2pt]
+Kanak Varma (ED23B027), S Sathyanand (ME23B070), Aakash Rajan (ME24B072),
+A R R Omkar Vikas (ME24B095), Shubhkarman Singh Sandhu (ED24B031), Jayvardhan More (ME24B025)\\[2pt]
+Code and data: \href{https://github.com/KanakV/id5080-project/tree/final}{github.com/KanakV/id5080-project}, branch \texttt{final}
+\end{center}
+
+%================================================== 1
+\section{What network did you build}
+A node is an OpenStreetMap (OSM) intersection or dead end of the drivable road
+network inside the municipal boundary of Bengaluru or Chennai; an edge is the road
+segment between two consecutive nodes, i.e.\ one stretch of street a vehicle can
+drive without meeting another junction, weighted by its length in metres. The raw
+graph is a directed multigraph (a two-way street is two arcs), but only 4.3\%
+(BLR) and 4.8\% (CHN) of segments are one-way, so most analyses use the
+\emph{simple undirected} graph; direction is kept only for emergency catchments
+and centralities, where one-way streets change the answer.
+\textbf{Alternatives rejected.}
+(i) \emph{Directed graph throughout}: one-way streets are rare, and the
+Laplacian measures (effective resistance, conductance, heat kernel) and degree
+assortativity need a symmetric graph.
+(ii) \emph{A 10-km disc around the centre instead of the boundary}: tried for
+assortativity; dropped because the benchmark city (Seoul) never downloaded, and
+the municipal boundary is the unit that plans and emergency services use.
+(iii) \emph{A foreign reference city (Barcelona)}: its Cerd\`a grid has a
+different planning history, so distance to it says nothing about Bengaluru vs
+Chennai. (iv) \emph{Chennai including Tambaram}: run once for the thermal model;
+dropped to keep the municipal boundary for both cities.
+
+%================================================== 2
+\section{Where the data came from}
+\textbf{Road networks.} \fn{kanak/tools/fetch_namma.py} calls
+\texttt{osmnx.graph\_from\_place("Bengaluru, Karnataka, India",
+network\_type="drive")} (and \texttt{"Chennai, Tamil Nadu, India"}) with osmnx
+2.1.1: Nominatim returns the municipal boundary polygon and the Overpass API the
+drivable ways inside it; osmnx simplifies them so that only junctions and dead
+ends remain as nodes. Downloaded 2026-10-05; saved as \fn{data/<city>_city_<city>_drive.graphml}. OSM is live data, so a later
+download differs slightly; the team used one shared file per city.
+\textbf{Police and hospitals.} \fn{kanak/tools/fetch_emergency_services.py}
+sends one Overpass query per city (overpass-api.de, with kumi.systems and mail.ru
+mirrors as fallback) for \texttt{node}, \texttt{way} and \texttt{relation} tagged
+\texttt{amenity=police}, \texttt{amenity=hospital} and
+\texttt{amenity=fire\_station} inside the bounding box (12.78--13.18\,N,
+77.42--77.78\,E for Bengaluru; 12.85--13.25\,N, 80.05--80.35\,E for Chennai),
+\texttt{out center tags}; full query in Appendix~\ref{app:query}. Run 2026-10-30;
+extract timestamp 2026-10-30T05:54:06Z.
+\textbf{Fire stations.} OSM returned only 14 of Chennai's 39 stations and missed
+several in Bengaluru, so both lists were replaced by the official ones: the
+Karnataka State Fire \& Emergency Services station directory (GIS/KML file via
+OpenCity.in and KSRSAC) and the Tamil Nadu Fire \& Rescue Services / Greater
+Chennai Corporation directory (\texttt{tnfrs.gov.in}), accessed 2026-10-30.
+Addresses without coordinates were placed by hand on the map; all 64 records with
+name, address and coordinates are in \fn{kanak/tools/curated_fire_stations.py}.
+\textbf{Hubs.} Eight named activity centres per city (e.g.\ MG Road, Whitefield,
+Electronic City; T Nagar, Guindy, Sholinganallur) with approximate centre
+coordinates are listed in \fn{aakash/tools/graph_utils.py}.
+\textbf{Game board.} The 199 Scotland Yard stations and taxi edges were read off
+the board image (\fn{jayvardhan/data/board_*.csv}).
+No permission or consent was needed: all sources are public (OSM
+\copyright{} OpenStreetMap contributors, ODbL).
+
+%================================================== 3
+\section{From raw data to a network}
+\begin{enumerate}
+\item \fn{fetch_namma.py}: download and simplify (\S2). Keeps the largest weakly
+connected component (osmnx default), so no further component is removed.
+\item \fn{kanak/tools/compare_data_profiles.py}, \fn{kanak/data_analysis/analyze_data.py}:
+road classes, degrees, attribute completeness.
+\item \fn{aakash/tools/graph_utils.py}\,\texttt{load\_simple}, and equivalents in
+each member's folder: directed multigraph $\to$ simple undirected graph
+(directions dropped; of parallel edges the shortest kept; self-loops removed;
+largest component).
+\item \fn{fetch_emergency_services.py}: parse Overpass JSON (ways and relations
+take their centre point), drop duplicates with the same tag at the same
+coordinates to 4 decimal places ($\approx$11\,m), add the curated fire stations
+$\to$ \fn{kanak/data/<city>_emergency_services.csv}.
+\item \fn{network_voronoi.py}, \fn{analyze_voronoi_cells.py},
+\fn{quantify_layout_differences.py}: snap stations, build catchments, compute
+layout metrics.
+\end{enumerate}
+\textbf{Judgement calls.}
+(i) A station snaps to its nearest graph node (k-d tree on lon/lat, no cutoff).
+Two stations that snap to the same node share it; the later one keeps it and the
+other gets an empty catchment and is dropped: police 143$\to$128 (BLR) and
+116$\to$108 (CHN); no fire station was dropped.
+(ii) Catchments use length-weighted multi-source Dijkstra on the \emph{directed}
+graph; nodes reachable from no station (one-way contraflow) are left out.
+(iii) Clark--Evans uses fixed administrative areas, 741 and 426~km$^2$, not the
+convex hull of the stations.
+(iv) Degree-2 nodes (149 and 53) are kept: they are OSM way splits where a tag
+changes, not errors (\S5).
+(v) The city centre (CBD) is the centroid of the eight junctions with the highest
+length-weighted betweenness. A hub's area is every node within 1~km; Tambaram lies
+9.4~km outside Chennai and was dropped.
+(vi) Betweenness is sampled (300 sources for centrality, 500 for attacks, seed 42),
+because exact betweenness on 156k nodes is too slow.
+(vii) Routing weight is length. The detour analysis instead uses travel time on
+the largest strongly connected component: length divided by OSM maxspeed where
+tagged, otherwise the mean speed of the road class (\texttt{osmnx.add\_edge\_speeds}).
+
+%================================================== 4
+\section{What is in the data folder}
+Each member's work is in its own folder of the \texttt{final} branch, with a README
+on how to run it. Sizes are as stored.
+\begingroup\footnotesize
+\setlength{\LTpre}{2pt}\setlength{\LTpost}{2pt}
+\begin{longtable}{@{}p{6.3cm}p{8.9cm}r@{}}
+\toprule
+File(s) & Holds; produced (P) or read (R) by & Size\\
+\midrule
+\endhead
+\fn{data/<city>_city_<city>_drive.graphml} & Road graphs (git-ignored); P \fn{kanak/tools/fetch_namma.py}; R by every analysis & 151 / 62 MB\\
+\fn{kanak/data/<city>_emergency_services.csv} & Police, hospitals, fire stations; P \fn{fetch_emergency_services.py} & 163 / 124 KB\\
+\fn{kanak/results/road_hierarchy.csv}, \fn{intersection_topologies.csv}, \fn{attribute_completeness.csv}, \fn{<city>_data_profile_report.txt} & Road classes, degrees, attribute fill rates, one-way share; P \fn{compare_data_profiles.py}, \fn{analyze_data.py} & $<$5 KB each\\
+\fn{kanak/results/degree_2_nodes_analysis.txt} & Degree-2 causes; P \fn{zoom_degree_2.py} & 1 KB\\
+\fn{kanak/results/arterial_backbone_metrics.csv} & Full vs backbone; P \fn{plot_backbone_comparison.py} & 1 KB\\
+\fn{kanak/results/station_catchments.csv}, \fn{voronoi_spatial_metrics.csv}, \fn{emergency_layout_quantification_report.txt}, \fn{<city>_voronoi_cells_numerical_analysis.csv} & Per-station catchments, Clark--Evans, Gini, worst distance; P \fn{network_voronoi.py}, \fn{analyze_voronoi_cells.py}, \fn{quantify_layout_differences.py} & 0.4--46 KB\\
+\fn{<City>_centralities.csv} & Per-node centralities; P \fn{sathyanand/Centrality_finder.py}; top-10 means printed by \fn{Winner_determination.py} \todo{commit} & ---\\
+\fn{aakash/results/<city>_top_betweenness.csv} & Top-20 betweenness junctions with street names; P \fn{analyze_network.py} & 2 KB\\
+\fn{aakash/results/<city>_degree_correlations_report.txt}, \fn{<city>_assortativity.npz}, \fn{compare_assortativity_report.txt}, \fn{<city>_cluster_landuse.txt} & $r$, $k_{nn}(k)$, local assortativity by distance and road class; P \fn{degree_correlations.py}, \fn{assortativity_compare.py}, \fn{cluster_landuse.py} & 3--9 KB; 0.6--1.4 MB\\
+\fn{aakash/results/<city>_hub_bottlenecks.csv}, \fn{_report.txt}, \fn{compare_hubs_report.txt} & Per hub pair: resistance, $\phi$, min cut; P \fn{hub_bottlenecks.py}, \fn{hub_compare.py} & 2--5 KB\\
+\fn{omkar/Plots/*.png} (incl.\ three table screenshots) & Robustness, path, layout tables and curves; P \fn{road_robustness.py}, \fn{road_path_Struct2.py}, \fn{road_spatial_analysis2.py} & 20--400 KB\\
+\fn{shubhkarman/modularity_detour_output/<city>_edge_detours.csv}, \fn{<city>_module_summary.csv} & Per-edge mean detour ratio, per-community summary; P \fn{modularity_detour_analysis.py} & 23 / 10 MB; 11--17 KB\\
+\fn{shubhkarman/thermal_road_network_output/<city>/research_summary.txt}, \fn{run_config.json} & Thermal influence statistics and parameters; P \fn{road_network_thermal_conduction_lean.py} & 7 KB\\
+\fn{jayvardhan/maps/<city>_{nodes,edges}.csv}, \fn{jayvardhan/data/board_*.csv} & Game graphs; P \fn{prepare_city.py}; R \fn{sy_sim.py}, \fn{app.py} & 1.2--4.3 MB; 3--5 KB\\
+\fn{games.csv} (per network) & Per-game outcomes behind Table~\ref{tab:sy}; P \fn{app.py} / \fn{sy_sim.py} \todo{commit} & ---\\
+\bottomrule
+\end{longtable}
+\endgroup
+
+%================================================== 5
+\section{Basic network properties}
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lrrrr}
+\toprule
+ & Bengaluru & ER (same $n,m$) & Chennai & ER (same $n,m$)\\
+\midrule
+$n$ / $m$ (simple, undirected) & 155,843 / 205,130 & same & 69,389 / 91,678 & same\\
+Density $2m/n(n-1)$ & $1.7\times10^{-5}$ & same & $3.8\times10^{-5}$ & same\\
+Mean degree $\langle k\rangle$ & 2.63 & 2.63 & 2.64 & 2.64\\
+Components / largest & 1 / 100\% & giant only & 1 / 100\% & giant only\\
+Mean shortest path, hops (km) & 101.7 (15.6) & 12.1 & 107.0 (15.1) & 11.2\\
+Diameter, hops (lower bound) & $\ge$256 & 25 & $\ge$280 & 22\\
+Clustering $C$ & 0.0195 & 0.00001 & 0.0223 & 0.00002\\
+Road length (physical) & 13,001 km & --- & 6,681 km & ---\\
+\bottomrule
+\end{tabular}
+\caption{Basic properties (\fn{omkar/road_path_Struct2.py}, 200 sampled sources;
+road length from the undirected graphml). Members' downloads differ by under 1\%
+in $n$ (Kanak's graph has 155,779 / 69,386 nodes).}
+\label{tab:basic}
+\end{table}
+
+\noindent\textbf{Degree distribution} (street count; \fn{intersection_topologies.csv}):
+degree 1 (dead end) 24.6\% / 22.7\% (BLR / CHN), 2 0.10\% / 0.08\%, 3
+(T-junction) 61.9\% / 65.7\%, 4 13.4\% / 11.5\%, 5--6 0.08\% / 0.03\%. No junction
+exceeds degree 6, so there are no hubs. The 149 and 53 degree-2 nodes are OSM way
+splits where a tag changes (attribute change 55\% / 17\%, one-way transition 24\% /
+26\%, bridge or class boundary 18\% / 49\%).
+\textbf{Road classes} (length share): residential 81.6\% / 78.5\%, tertiary 9.6 /
+8.3, secondary 3.6 / 3.9, primary 1.9 / 4.1, living street 1.1 / 3.5, trunk 1.0 /
+0.4, motorway 0.2 / 0. Lanes are tagged on 6.1\% / 3.2\% of edges and maxspeed on
+2.2\% / 1.7\%, so routing uses length.
+
+\textbf{Centrality on the real map.} The junction with the highest length-weighted
+betweenness in Chennai (0.123) is on Anna Salai at the Maraimalai Adigal (Saidapet)
+bridge over the Adyar; the next three are on Anna Salai at the same bridge
+(\fn{aakash/results/chennai_city_chennai_drive_top_betweenness.csv}). In
+Bengaluru (0.078) it is Brigade Road\,/\,Hosur Road\,/\,Richmond Road, at the
+southern edge of the CBD where traffic from Hosur Road enters the centre. Both make
+sense: Chennai's top junctions sit on one of the few river crossings between its
+north and south, Bengaluru's at the gate of the main southern arterial into the CBD.
+
+\textbf{Against ER.} Mean degree is matched, but roads differ in three ways: paths
+are about nine times longer (they grow like $\sqrt{n}$, not $\ln n$), clustering is
+about 1,000 times higher (roads only join nearby places, closing short loops), and
+degree is narrow (1--6) where ER's is Poisson. Road networks are spatial lattices, not small worlds.
+
+%================================================== 6
+\section{Turning the knob}
+\textbf{Threshold on road class: the arterial backbone.} We removed all
+residential, living-street and unclassified edges (\fn{plot_backbone_comparison.py}).
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lrrrr}
+\toprule
+ & BLR full & BLR backbone & CHN full & CHN backbone\\
+\midrule
+Nodes & 155,779 & 34,022 (22\%) & 69,386 & 15,624 (23\%)\\
+Directed arcs & 394,401 & 61,314 (16\%) & 175,689 & 27,394 (16\%)\\
+Giant (weak) component & 100\% & 99.7\% & 100\% & 99.3\%\\
+Strongly connected & 99.8\% & 99.2\% & 99.3\% & 96.8\%\\
+Dead ends & 24.6\% & 1.1\% & 22.7\% & 1.4\%\\
+\bottomrule
+\end{tabular}
+\caption{Full network vs arterial backbone (\fn{arterial_backbone_metrics.csv}).}
+\end{table}
+
+\noindent\textbf{Held up:} removing 84\% of arcs leaves over 99\% of the remaining
+nodes in one component in both cities, with nearly identical retained fractions.
+\textbf{Moved:} dead ends fall from about 24\% to about 1\% (cul-de-sacs are
+residential), and Chennai's backbone loses more strong connectivity (96.8\% vs
+99.2\%): more of its arterial reachability depends on one-way pairs.
+\textbf{Other knobs.} The thermal leakage $\beta$ swept over $10^{-4}$--1 changes the
+node ranking (rank correlation with $\beta=0.01$ falls to 0.53 / 0.40), so only
+the spatial pattern of that measure is reported. The scale-free exponent
+($\gamma=2.5\to3.5$) moves the attack collapse from $f\approx0.08$ to 0.23, while
+the road curves stay between the two. Sampling effort: betweenness and path length
+use 200--500 sources; the top-junction ranking is stable across seeds, exact values
+are not.
+
+%================================================== 7
+\section{Your project's own question}
+\textbf{Whose road network is better, Bengaluru's or Chennai's?} We compare the two
+cities on seven measures of how well the network carries and survives traffic; each
+subsection ends with a verdict, and \S7.8 gives the answer.
+
+\subsection{Centrality concentration}
+\label{sec:centrality}
+Betweenness (Brandes, 300 sources), closeness, PageRank (weights 1/length) and
+eigenvector centrality on the directed, length-weighted graph
+(\fn{sathyanand/Centrality_finder.py}). Cities differ in size, so PageRank is
+multiplied by $n$ (mean 1) and eigenvector centrality divided by its maximum; we
+compare the mean of the top 10 junctions (\fn{Winner_determination.py}).
+Top-10 means, BLR vs CHN: betweenness 0.060 vs 0.100; closeness $9.2$ vs
+$9.1\times10^{-5}$; eigenvector 0.374 vs 0.209; PageRank$\times n$ 3.22 vs 3.51.
+Chennai's top betweenness is 66\% higher: its shortest paths funnel through a few
+Adyar crossings. Bengaluru's higher eigenvector score shows a denser core of
+mutually connected junctions. \textbf{Verdict: Bengaluru} (less concentrated load).
+Land use and road capacity, which set real demand, are ignored.
+
+\subsection{Degree assortativity}
+\label{sec:aakash}
+Newman's $r$ (checked against \texttt{networkx}) and local assortativity
+(Piraveenan et al.\ 2008), which splits $r$ into one term per node,
+$\rho_v=q_v\sum_{w\sim v}(q_w-\mu_q)/(2m\sigma_q^2)$ with $q=k-1$ and
+$\sum_v\rho_v=r$, averaged by distance from the CBD and road class with 95\%
+bootstrap intervals (\fn{degree_correlations.py}, \fn{assortativity_compare.py};
+Fig.~\ref{fig:assort}). Both cities are neutral: $r=-0.015$ (BLR), $-0.013$ (CHN).
+Bengaluru has an assortative core (mean $\rho N=+0.47$ within 3~km) and
+disassortative outskirts ($-0.34$ beyond 12~km), where arterials feed dead-end
+layouts; they cancel in $r$. Chennai is flat ($+0.11$, $-0.02$). In both, local
+streets are disassortative ($\rho N\approx-0.17$) and arterials and ring roads
+assortative. \textbf{Verdict: tie.}
+
+\subsection{Hub-to-hub bottlenecks}
+For each pair of hubs (\S2): \emph{effective resistance} with conductance
+1/length (Klein and Randi\'c 1993; one sparse LU of the grounded Laplacian),
+divided by road distance, so 1 = one road and $1/k$ = $k$ parallel roads;
+\emph{min cut}, the fewest segments whose closure separates the two 1-km hub
+areas (unit max-flow); and \emph{corridor conductance} $\phi$, the Fiedler sweep
+cut (Chung 1997) inside the ellipse $|p-a|+|p-b|\le1.3d_{ab}+2$~km
+(\fn{hub_bottlenecks.py}). Pairs are compared over the road-distance range both
+cities share, 4.2--30.4~km (28 BLR, 19 CHN pairs; Fig.~\ref{fig:hubs}).
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lrrr}
+\toprule
+Median over hub pairs & BLR & CHN & CHN/BLR\\
+\midrule
+Resistance per road km (lower = better) & 0.051 & 0.063 & 1.25\\
+Min cut between hub areas (higher = better) & 21 & 9 & 0.43\\
+Corridor conductance $\phi\times10^3$ (higher = better) & 0.84 & 0.91 & 1.08\\
+\bottomrule
+\end{tabular}
+\caption{Hub-to-hub connectivity (\fn{compare_hubs_report.txt}).}
+\end{table}
+
+\noindent Fewer than half as many closures cut Chennai's hubs apart, and it has
+25\% fewer effective parallel routes; corridor necks are similar. Choke hubs, whose
+min cut is the same to every other hub, are Electronic City (4) and Whitefield (7)
+in Bengaluru and Sholinganallur (4) in Chennai: peripheral IT corridors reached by
+few roads. \textbf{Verdict: Bengaluru.}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.5\linewidth]{compare_hubs_dark.png}
+\caption{Hub pairs coloured by resistance per road km (top; red = more
+constricted) and the three measures against road distance (bottom; shaded = shared
+range). Map colour is partly confounded with distance; panel D is the fair
+comparison.}
+\label{fig:hubs}
+\end{figure}
+
+\subsection{Robustness to junction failure}
+\label{sec:road-robustness}
+Nodes are removed at random (10 runs), by highest betweenness, or by highest
+degree; the giant component is tracked exactly by reverse union--find
+(\fn{omkar/road_robustness.py}). $f_c$: fraction removed when it falls below 1\%;
+$R$: area under the curve (Schneider et al.\ 2011). Compared with ER and
+scale-free graphs ($\gamma=2.5$, 3.5) of the same size (Fig.~\ref{fig:rob}).
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lrrrr}
+\toprule
+ & BLR & CHN & ER & Scale-free 2.5\\
+\midrule
+$f_c$ / $R$, random failure & 0.335 / 0.169 & 0.321 / 0.172 & 0.62 / 0.31 & 0.87 / 0.29\\
+$f_c$ / $R$, betweenness attack & 0.192 / 0.044 & 0.198 / 0.038 & 0.35 / 0.20 & 0.08 / 0.03\\
+\bottomrule
+\end{tabular}
+\caption{Robustness (\fn{omkar/Plots/} table screenshot). ER and scale-free: Chennai-matched; Bengaluru-matched agree to $\pm0.01$.}
+\end{table}
+
+\noindent Roads are far less robust than ER, and the weakness is in corridors, not
+hubs: a betweenness attack collapses them at $f\approx0.07$ (like scale-free
+$\gamma=2.5$), a degree attack only at $f\approx0.2$ (like ER), because junction
+degree is at most 6 (toy example in Fig.~\ref{fig:btw}). The curves fall in steps:
+one corridor junction can cut off a region. Random failure is a tie; under attack
+Bengaluru keeps more ($R$ 0.044 vs 0.038; Chennai falls to a quarter by
+$f\approx0.03$, Bengaluru by 0.06), though $f_c$ marginally favours Chennai. Layout
+fits this: Bengaluru has 34\% more junctions per km$^2$ (162 vs 121) and lower
+median circuity (1.20 vs 1.24); both are organic (orientation entropy 3.28, 3.16;
+grid 1.4, fully mixed 3.58) (\fn{road_spatial_analysis2.py}).
+\textbf{Verdict: Bengaluru}, narrowly.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth,height=3.6cm,keepaspectratio]{chennai_vs_bengaluru.png}
+\caption{Giant component under random failure, betweenness attack and degree
+attack (solid: roads; dashed: scale-free).}
+\label{fig:rob}
+\end{figure}
+
+\subsection{Road-closure detours and thermal influence}
+\label{sec:shubhkarman}
+\emph{Detours.} Edges are weighted by travel time and each graph is split into
+Leiden communities (Traag et al.\ 2019), recursively below a size limit. Inside each
+community every edge is removed in turn and, for origin--destination pairs whose
+shortest route used it, the new/old travel-time ratio is recorded
+(\fn{modularity_detour_analysis.py}; Fig.~\ref{fig:detour}). Mean ratio over tested
+edges with a detour: 1.107 (BLR, median 1.070) vs 1.126 (CHN, median 1.086), i.e.\
+a closure lengthens affected trips by 11\% vs 13\%. Roads between communities are
+not tested. \textbf{Verdict: Bengaluru}, narrowly.
+\emph{Thermal influence.} A diffusion-with-leakage analogy (not real heat):
+conductance $1/L$ per road, leakage $h=\beta\,\mathrm{median}(g)$ at every node,
+steady state $(L_g+H)T=HT_a\mathbf{1}$ (derivation in Appendix~\ref{app:thermal});
+node $i$'s influence averages its normalised response $P_{is}/P_{ss}$,
+$P=(L_g+H)^{-1}$, over all sources $s$, a Katz-like walk sum
+(\fn{road_network_thermal_conduction_lean.py}; Fig.~\ref{fig:thermal}). Influence is
+spatially smooth (Moran's $I$ 0.93, 0.94) and highest near the centre, but less
+even in Bengaluru (Gini 0.30 vs 0.20; periphery/core 0.64 vs 0.74), whose
+periphery is more weakly coupled. \textbf{Verdict: none} (descriptive; rankings
+depend on $\beta$).
+
+\subsection{Emergency-service coverage}
+\label{sec:emerg}
+Network-Voronoi catchments: every node joins the station nearest by road
+(\S3); per cell we record road length $L_i$ (load) and the farthest node (worst
+response). Load inequality is the Gini of $\{L_i\}$; layout uses Clark--Evans
+$R=r_{\rm obs}/r_{\rm exp}$, $r_{\rm exp}=1/(2\sqrt{N/A})$ ($R=1$ random, $>1$
+dispersed) (Fig.~\ref{fig:voronoi}).
+\begin{table}[h]
+\centering\small
+\begin{tabular}{llrrrrr}
+\toprule
+Service & City & Stations & $R$ & Mean NN (km) & Gini & Worst (km)\\
+\midrule
+Police & BLR & 128 & 1.089 & 1.31 & 0.527 & 8.75 (Girinagar)\\
+Police & CHN & 108 & 1.213 & 1.20 & 0.585 & 11.11 (Ennore)\\
+Fire & BLR & 25 & 1.657 & 4.51 & 0.277 & 12.67 (Sarjapur Rd)\\
+Fire & CHN & 39 & 1.710 & 2.83 & 0.457 & 9.74 (Manali)\\
+\bottomrule
+\end{tabular}
+\caption{Layout and equity (\fn{voronoi_spatial_metrics.csv}, \fn{station_catchments.csv}).}
+\end{table}
+
+\noindent Police placement is near random; Bengaluru shares the load more evenly
+(busiest 10\% of stations carry 32\% vs 45\% of road km) and has the shorter worst
+case. Fire stations are deliberately dispersed ($R\approx1.7$); Bengaluru's 25
+share load more evenly but are far apart, so Chennai responds faster (median
+farthest road 4.2 vs 8.2~km). \textbf{Verdict: split} (police BLR, fire CHN).
+
+\subsection{Pursuit--evasion (Scotland Yard)}
+\label{sec:scotland-yard}
+One evader (Mr.\ X) and several detectives move one edge per turn; Mr.\ X is seen
+only on reveal rounds, moves away from the detectives, and detectives predict where
+he may have gone (\fn{jayvardhan/sy_sim.py}). The same rules run on the game board,
+ER, Watts--Strogatz (WS), Barab\'asi--Albert (power-law) graphs and each whole city
+(Fig.~\ref{fig:sy}).
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lrrrrrr}
+\toprule
+ & Board & ER & WS & Power-law & BLR & CHN\\
+\midrule
+Games & 5,000 & 5,000 & 5,000 & 5,000 & 100 & 100\\
+Detective capture rate & 78.6\% & 65.2\% & 55.3\% & 99.5\% & 64.0\% & 76.0\%\\
+\bottomrule
+\end{tabular}
+\caption{Simulation outcomes (Mr.\ X escape rate = 100\% $-$ capture rate).}
+\label{tab:sy}
+\end{table}
+
+\noindent Capture is easiest with hubs (power-law) and hardest on WS. Detectives catch
+Mr.\ X more often in Chennai, but with 100 games per city the 95\% margin is
+$\pm$8--9 points and the intervals overlap. \textbf{Verdict: none} (not
+significant). The game ignores traffic and real policing.
+
+\subsection{Answer}
+\begin{table}[h]
+\centering\small
+\begin{tabular}{llc}
+\toprule
+Measure & BLR vs CHN & Better\\
+\midrule
+Centrality concentration & top-10 betweenness 0.060 vs 0.100 & BLR\\
+Degree assortativity & $r=-0.015$ vs $-0.013$ & tie\\
+Hub-to-hub & median min cut 21 vs 9; resistance/km 0.051 vs 0.063 & BLR\\
+Robustness & attack $R$ 0.044 vs 0.038; random tie & BLR (narrow)\\
+Road-closure detours & mean ratio 1.107 vs 1.126 & BLR (narrow)\\
+Emergency services & police Gini 0.53 vs 0.59; fire worst 12.7 vs 9.7 km & split\\
+Pursuit--evasion & capture 64\% vs 76\% (not significant) & ---\\
+\bottomrule
+\end{tabular}
+\caption{Verdicts.}
+\end{table}
+
+\noindent Both networks are sparse, hub-free lattices that fail through their
+corridors. \textbf{Bengaluru's network is better} on most measures: more parallel
+routes between hubs, less concentrated betweenness, shorter detours and a slower
+collapse under targeted attack. The margins are mostly small, and part of Chennai's
+deficit is geography (a coastline and few crossings of the Adyar and Cooum), not
+planning.
+
+%================================================== 8
+\section{Difficulties, dead ends and limits}
+\begin{enumerate}
+\item \textbf{Fire stations missing from OSM.} Overpass returned 14 of Chennai's 39.
+We rebuilt both lists from the state directories and placed unlocated addresses by
+hand; errors in those coordinates move catchment boundaries.
+\item \textbf{Co-snapped police stations.} Snapping put 15 BLR and 8 CHN stations on
+a node already taken, silently giving them empty catchments; we found this only when
+counts disagreed (143 vs 128). A snap radius with merging of nearby stations would
+be cleaner.
+\item \textbf{Degree-2 nodes} looked like data errors; root-cause analysis showed
+OSM way splits, so they were kept.
+\item \textbf{Scale.} Exact betweenness and all-pairs detours are infeasible at 156k
+nodes: betweenness is sampled, detours are computed inside Leiden communities (so
+roads between communities are untested), and effective resistance uses one sparse
+LU. Drawing 394k edges one by one took over 5 minutes; \texttt{LineCollection}
+took under 1.
+\item \textbf{Dead ends we dropped} (\fn{aakash/docs/TRIED.md}): Barcelona as a
+reference city (different planning history); edit distance to a robust grid (new
+roads per 1,000 needed for 80\% of a grid's robustness: BLR 239, CHN 349), dropped
+from scope; conflict points per intersection (11.8 vs 11.0), dropped from scope;
+hub plots against straight-line distance, where an apparent 5--7$\times$ steeper
+growth was an artefact of comparing different distance ranges.
+\item \textbf{Unreliable downloads.} Overpass timeouts stopped the Indian peer-city
+baseline (Pune, Hyderabad: similar 2001--11 growth and density) and the Seoul
+benchmark; historical snapshots for growth had to be fetched tile by tile and were
+not finished in time to report.
+\item \textbf{Limits and next month.} With two cities and no baseline we can say
+which is higher, not whether either is unusual; geography (coast, rivers) is
+confounded with planning. Routes use length, not congested travel time. With another
+month: finish the Pune/Hyderabad baseline, weight edges by travel time, add
+hospital catchments (data already collected), test sensitivity to the snap radius,
+and run 1,000+ games per city.
+\end{enumerate}
+
+%================================================== REFERENCES
+\section*{References}
+\begingroup\small
+\begin{itemize}
+\item OpenStreetMap contributors, \url{https://www.openstreetmap.org} (ODbL); Overpass API, \url{https://overpass-api.de}; Nominatim.
+\item Karnataka State Fire \& Emergency Services, \url{ksfes.karnataka.gov.in}, via OpenCity.in / KSRSAC; Tamil Nadu Fire \& Rescue Services, \url{tnfrs.gov.in} (accessed 2026-10-30).
+\item Boeing, G. (2017). OSMnx. \emph{Computers, Environment and Urban Systems} 65, 126--139.
+\item Boeing, G. (2019). Urban spatial order: street network orientation, configuration, and entropy. \emph{Applied Network Science} 4, 67.
+\item Brandes, U. (2001). A faster algorithm for betweenness centrality. \emph{J.\ Math.\ Sociology} 25(2), 163--177.
+\item Clark, P.\,J. and Evans, F.\,C. (1954). Distance to nearest neighbor as a measure of spatial relationships in populations. \emph{Ecology} 35(4), 445--453.
+\item Newman, M.\,E.\,J. (2002). Assortative mixing in networks. \emph{Phys.\ Rev.\ Lett.} 89, 208701; (2010) \emph{Networks: An Introduction}, OUP.
+\item Piraveenan, M., Prokopenko, M. and Zomaya, A.\,Y. (2008). Local assortativeness in scale-free networks. \emph{EPL} 84, 28002.
+\item Klein, D.\,J. and Randi\'c, M. (1993). Resistance distance. \emph{J.\ Math.\ Chemistry} 12, 81--95.
+\item Chung, F.\,R.\,K. (1997). \emph{Spectral Graph Theory}. AMS.
+\item Traag, V.\,A., Waltman, L. and van Eck, N.\,J. (2019). From Louvain to Leiden. \emph{Scientific Reports} 9, 5233.
+\item Katz, L. (1953). A new status index derived from sociometric analysis. \emph{Psychometrika} 18, 39--43.
+\item Albert, R., Jeong, H. and Barab\'asi, A.-L. (2000). Error and attack tolerance of complex networks. \emph{Nature} 406, 378--382.
+\item Schneider, C.\,M.\ et al.\ (2011). Mitigation of malicious attacks on networks. \emph{PNAS} 108(10), 3838--3841.
+\item Software: Python 3.14; osmnx 2.1.1, networkx 3.7, numpy 2.5.4, scipy 1.18.1, pandas 3.1.0, geopandas 1.2.0, shapely 2.2.0, matplotlib 3.11.2 (\fn{requirements.txt}); igraph, leidenalg (detours); Flask (game); Gephi (centrality maps).
+\end{itemize}
+\endgroup
+
+%================================================== APPENDIX
+\clearpage
+\appendix
+\renewcommand{\thesection}{\Alph{section}}
+\renewcommand{\thefigure}{A\arabic{figure}}
+\setcounter{figure}{0}
+\section*{Appendix (not counted in the page limit)}
+
+\section{Overpass query}
+\label{app:query}
+\begingroup\footnotesize
+\begin{verbatim}
+[out:json][timeout:90];
+( node["amenity"="police"](S,W,N,E);   way["amenity"="police"](S,W,N,E);   relation["amenity"="police"](S,W,N,E);
+  node["amenity"="hospital"](S,W,N,E); way["amenity"="hospital"](S,W,N,E); relation["amenity"="hospital"](S,W,N,E);
+  node["amenity"="fire_station"](S,W,N,E); way[...](S,W,N,E); relation[...](S,W,N,E); );
+out center tags;
+\end{verbatim}
+\endgroup
+\noindent with (S,W,N,E) = (12.78, 77.42, 13.18, 77.78) for Bengaluru and (12.85, 80.05, 13.25, 80.35) for Chennai.
+
+\section{Thermal model derivation}
+\label{app:thermal}
+Each road conducts with $g_{ij}=1/L_{ij}$ and each node loses heat to an ambient
+reservoir at $T_a$ with coefficient $h_i$ (Fig.~\ref{fig:thermal-net}). At steady
+state the net flow out of each node is zero:
+\[
+\textstyle\sum_{j\sim i} g_{ij}(T_i-T_j)+h_i(T_i-T_a)=0 .
+\]
+With $W_{ij}=g_{ij}$, $D_g=\mathrm{diag}(\sum_jW_{ij})$, the weighted Laplacian
+$L_g=D_g-W$ and $H=\mathrm{diag}(h_i)$, all balances together give
+$(L_g+H)T=HT_a\mathbf{1}$. $P=(L_g+H)^{-1}$ is a Green's function: $P_{is}$ is the
+response at $i$ to a unit input at $s$, and $K_{is}=P_{is}/P_{ss}$ is $i$'s
+normalised temperature when $s$ is held hot. Expanding the inverse sums walks with
+attenuation, as in Katz centrality. The code uses $h=\beta\,\mathrm{median}(g)$,
+$\beta=0.01$, and obtains the responses by block sparse solves rather than a dense
+inverse.
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=0.8,
+  np/.style={circle,fill=white,draw=blue!65!black,line width=0.9pt,minimum size=6mm,inner sep=0pt,font=\footnotesize\bfseries},
+  cd/.style={draw=blue!55!black,line width=1pt},
+  el/.style={fill=white,inner sep=1pt,font=\footnotesize}]
+  \node[np] (v1) at (0,1.6) {1};
+  \node[np,fill=orange!12] (v2) at (2.2,1.6) {2};
+  \node[np] (v3) at (4.4,1.6) {3};
+  \node[np] (v4) at (2.2,0) {4};
+  \node[np] (v5) at (4.4,0) {5};
+  \draw[cd] (v1)--(v2) node[midway,above,el] {$g_{12}$};
+  \draw[cd] (v2)--(v3) node[midway,above,el] {$g_{23}$};
+  \draw[cd] (v2)--(v4) node[midway,left,el] {$g_{24}$};
+  \draw[cd] (v3)--(v4) node[midway,above right,el] {$g_{34}$};
+  \draw[cd] (v4)--(v5) node[midway,below,el] {$g_{45}$};
+  \node[draw=orange!65!black,rounded corners,fill=orange!6,align=center,font=\footnotesize,inner sep=3pt] at (6.6,0.8) {ambient $T_a$\\(loss $h_i$ at every node)};
+\end{tikzpicture}
+\caption{Conductance network: edges conduct between neighbours; every node leaks to the ambient.}
+\label{fig:thermal-net}
+\end{figure}
+
+\section{Figures}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{compare_data_profiles_light.png}
+\caption{Road hierarchy, degree distribution and attribute completeness (\S5).}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{compare_assortativity_dark.png}
+\caption{Degree mixing: global $r$, degree distribution, $k_{nn}(k)$, joint-degree difference, local assortativity by distance from the CBD and by road class (\S7.2).}
+\label{fig:assort}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{betweenness_flow.png}
+\caption{Toy example (size and colour = betweenness). (b) Removing the junction with most roads (C, degree 5) keeps the network connected; (c) removing the junction on most shortest routes (B, degree 3) splits it (\S7.4).}
+\label{fig:btw}
+\end{figure}
+
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{bengaluru_chennai_detour_comparison.png}
+\caption{Mean road-closure detour ratio per edge, shared colour scale (\S7.5).}
+\label{fig:detour}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{bengaluru_chennai_thermal_comparison.png}
+\caption{Size-scaled thermal influence, shared colour scale (\S7.5).}
+\label{fig:thermal}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.42\linewidth]{bengaluru_fire_station_network_voronoi_light.png}\hspace{4pt}
+\includegraphics[width=0.42\linewidth]{chennai_fire_station_network_voronoi_light.png}\\[2pt]
+\includegraphics[width=0.42\linewidth]{bengaluru_police_network_voronoi_light.png}\hspace{4pt}
+\includegraphics[width=0.42\linewidth]{chennai_police_network_voronoi_light.png}
+\caption{Network-Voronoi catchments, Bengaluru (left) and Chennai (right): fire (top), police (bottom); dashed lines are Euclidean Voronoi boundaries. Map titles show raw OSM police counts (143, 116) (\S7.6).}
+\label{fig:voronoi}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\linewidth]{emergency_layout_quantification_light.png}
+\caption{Clark--Evans $R$, Gini, nearest-neighbour spacing and worst response distance (\S7.6).}
+\end{figure}
+
+\begin{figure}[H]
+\centering\footnotesize
+\begin{tabular}{@{}ccc@{}}
+\includegraphics[width=0.3\linewidth,height=4cm,keepaspectratio]{game_scotland_yard.png} &
+\includegraphics[width=0.3\linewidth,height=4cm,keepaspectratio]{game_er.png} &
+\includegraphics[width=0.3\linewidth,height=4cm,keepaspectratio]{game_ws.png}\\
+(a) Board & (b) ER & (c) WS\\[3pt]
+\includegraphics[width=0.3\linewidth,height=4cm,keepaspectratio]{game_power_law.png} &
+\includegraphics[width=0.3\linewidth,height=4cm,keepaspectratio]{game_bengaluru.png} &
+\includegraphics[width=0.3\linewidth,height=4cm,keepaspectratio]{game_chennai.png}\\
+(d) Power-law & (e) Bengaluru & (f) Chennai
+\end{tabular}
+\caption{The six game networks, drawn from the simulator's input files in the game's colours: the board at its true station positions; model graphs with the simulator's defaults ($n=199$; ER $\langle k\rangle=3.31$; WS $k=4$, $p=0.1$; BA $m=2$); each city's whole road network (\S7.7).}
+\label{fig:sy}
+\end{figure}
+
+%================================================== SIGNATURE PAGE
+\clearpage
+\section*{Signature page}
+\noindent\textit{We confirm that the data in this report was collected by us as described, that we have not fabricated or altered any result, and that the contributions recorded below are accurate. We have declared our use of AI tools, and each of us can explain any part of this submission on request.}
+
+\medskip
+\small
+\begin{longtable}{@{}p{2.3cm}p{1.6cm}p{6.4cm}p{3.6cm}p{2.1cm}@{}}
+\toprule
+Name & Roll no. & What I did & AI tools used, and for what & Signed (name, date)\\
+\midrule
+\endhead
+Kanak Varma & ED23B027 &
+OSM download pipeline (\fn{fetch_namma.py}); road profiles (\fn{compare_data_profiles.py}, \fn{analyze_data.py}); emergency-service data from Overpass and state directories (\fn{fetch_emergency_services.py}, \fn{curated_fire_stations.py}); network-Voronoi catchments (\fn{network_voronoi.py}, \fn{analyze_voronoi_cells.py}); Clark--Evans, Gini, NN (\fn{quantify_layout_differences.py}); degree-2 causes (\fn{zoom_degree_2.py}); arterial backbone (\fn{plot_backbone_comparison.py}) (\S1--6, \S7.6). &
+\todo{AI tools} & Kanak Varma, 27 Nov 2026\\
+\addlinespace
+S Sathyanand & ME23B070 &
+Centralities (betweenness, closeness, PageRank, eigenvector) and the size normalisation for comparing cities (\fn{sathyanand/*.py}); Gephi visualisation (\S7.1). &
+Gemini for theory checks and programming & S Sathyanand, 27 Nov 2026\\
+\addlinespace
+Aakash Rajan & ME24B072 &
+Global and local degree assortativity (\fn{degree_correlations.py}, \fn{assortativity_compare.py}, \fn{cluster_landuse.py}); hub-to-hub bottlenecks with effective resistance, corridor conductance and min cut (\fn{hub_bottlenecks.py}, \fn{hub_compare.py}); method notes and dropped attempts (\fn{aakash/docs/}); merging the repository and report (\S7.2--7.3). &
+Claude Code for writing and debugging analysis code, finding papers on local assortativity, and formatting notes and report & Aakash Rajan, 27 Nov 2026\\
+\addlinespace
+A R R Omkar Vikas & ME24B095 &
+Robustness under random failure, betweenness and degree attack vs ER and scale-free (\fn{road_robustness.py}); path length, diameter, clustering vs ER (\fn{road_path_Struct2.py}); orientation entropy, circuity, density (\fn{road_spatial_analysis2.py}); growth from historical OSM snapshots (\fn{road_growth_over_time.py}) (\S5, \S7.4). &
+Claude for discussions and for writing and debugging code & A R R Omkar Vikas, 27 Nov 2026\\
+\addlinespace
+Shubhkarman Singh Sandhu & ED24B031 &
+Road-closure detours on Leiden communities (\fn{modularity_detour_analysis.py}); thermal influence centrality and its Laplacian derivation (\fn{road_network_thermal_conduction_lean.py}) (\S7.5, App.~B). &
+ChatGPT for model formulation; Claude for coding and run-time optimisation & Shubhkarman Singh Sandhu, 27 Nov 2026\\
+\addlinespace
+Jayvardhan More & ME24B025 &
+Scotland Yard simulator (\fn{sy_sim.py}, \fn{app.py}) on the board, model networks and both cities; evasion and predictive pursuit strategies; visualisation; 5,000 games per model network, 100 per city (\S7.7). &
+ChatGPT for design discussion, code explanation, troubleshooting and report text & Jayvardhan More, 27 Nov 2026\\
+\bottomrule
+\end{longtable}
+\normalsize
+
+\paragraph{AI declarations.}
+\textbf{Kanak Varma:} \todo{Kanak to write: tools used, for what, and what was checked by hand.}
+\textbf{S Sathyanand:} Gemini was mainly used to write the Python code and for the Gephi visualisation; small doubts about the theory of the centralities were checked with Gemini.
+\textbf{Aakash Rajan:} Claude Code was used to write and debug the analysis scripts, find papers on local assortativity, format the report and clean up the repository. I checked assortativity against \texttt{networkx} and hubs against known real-life locations; doubts about the weighted Laplacian for hub-to-hub resistance and the local assortativity formula were clarified with Claude.
+\textbf{A R R Omkar Vikas:} I came up with the theory, purpose and intuition behind my analysis and discussed it with ChatGPT to check it. I used Claude and ChatGPT for debugging the code and for visualisation.
+\textbf{Shubhkarman Singh Sandhu:} I framed the problem and the model direction in discussion with ChatGPT. For detours I focused on how much closures lengthen routes and used Claude to implement the community-based workflow and make it run on a laptop. For the thermal model I proposed the heat-spreading analogy and worked with ChatGPT to express it mathematically, including the Green's-matrix response and its link to Katz-style walk sums; ChatGPT produced the block-sparse computational formulation. The code was generated with Claude and refined through this back-and-forth.
+\textbf{Jayvardhan More:} ChatGPT was used during design and development of the simulation: to discuss the modular graph-based architecture, refine the agent strategies, explain the code and workflow, troubleshoot and suggest changes, and help draft report text. I ran the simulations, and the reported rates come from those runs.
+\end{document}

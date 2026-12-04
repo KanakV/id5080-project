@@ -1,6 +1,32 @@
 # Namma Graph: Bengaluru vs Chennai road networks
 
-ID5080 Complex Networks course project. Each member's work is in its own folder, with its own
+![Edge betweenness of the Bengaluru and Chennai drive networks](docs/poster_figure.png)
+
+*Length-weighted edge betweenness on the OpenStreetMap drive networks of Bengaluru (155k nodes) and
+Chennai (69k nodes). Redder = more shortest routes pass through the segment.*
+
+ID5080 Complex Networks course project (IIT Madras, Nov 2026). We built each city's drivable road
+network from OpenStreetMap (intersections = nodes, road segments = edges) and asked which is better.
+The full write-up is in [`report/main.tex`](report/main.tex).
+
+## Answer
+
+| Measure | Bengaluru vs Chennai | Better |
+|---|---|---|
+| Centrality concentration | top-10 betweenness 0.060 vs 0.100 | Bengaluru |
+| Degree assortativity | r = −0.015 vs −0.013 | tie |
+| Hub-to-hub | median min cut 21 vs 9; resistance/km 0.051 vs 0.063 | Bengaluru |
+| Robustness | attack R 0.044 vs 0.038; random tie | Bengaluru (narrow) |
+| Road-closure detours | mean ratio 1.107 vs 1.126 | Bengaluru (narrow) |
+| Emergency services | police Gini 0.53 vs 0.59; fire worst 12.7 vs 9.7 km | split |
+| Pursuit–evasion | capture 64% vs 76% (not significant) | none |
+
+Both networks are sparse, hub-free lattices that fail through their corridors. Bengaluru comes out
+better on most measures, but margins are small and part of Chennai's deficit is geography (coastline,
+few river crossings), not planning.
+
+## Team and code
+Each member's work is in its own folder, with its own
 README that says what it does, how to run it and what it found. Every folder runs on its own:
 `cd` into it and follow its README.
 
