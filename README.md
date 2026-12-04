@@ -7,7 +7,7 @@ Chennai (69k nodes). Redder = more shortest routes pass through the segment.*
 
 ID5080 Complex Networks course project (IIT Madras, Nov 2026). We built each city's drivable road
 network from OpenStreetMap (intersections = nodes, road segments = edges) and asked which is better.
-The full write-up is in [`report/main.tex`](report/main.tex).
+**[Read the full report (PDF)](https://drive.google.com/file/d/1ASaYOiz9pIVkhZ15BURUZvTIr5ODgUPX/view?usp=sharing)**; its LaTeX source is in [`report/`](report/main.tex).
 
 ## Answer
 
